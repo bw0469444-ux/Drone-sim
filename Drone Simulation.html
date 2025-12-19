@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tello Drone 3D Simulation</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #ffffff; font-family: 'Courier New', Courier, monospace; }
+        #canvas-container { width: 100vw; height: 100vh; display: block; }
+        
+        /* UI Overlay for Sensor Data */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #00ff00;
+            pointer-events: none;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid #333;
+            min-width: 280px;
+            z-index: 10;
+        }
+
+        h1 {
+            margin: 0 0 10px 0;
+            font-size: 18px;
+            color: #fff;
+            border-bottom: 1px solid #555;
+            padding-bottom: 5px;
+        }
+
+        .data-row { margin-bottom: 5px; font-size: 14px; }
+        .label { color: #aaa; }
+        .value { color: #fff; font-weight: bold; }
+
+        /* Console Output Simulation */
+        #console-log {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            right: 20px;
+            height: 120px;
+            background: rgba(0, 0, 0, 0.85);
+            color: #ccc;
+            font-family: 'Consolas', monospace;
+            font-size: 12px;
+            padding: 10px;
+            overflow: hidden;
+            border-top: 2px solid #444;
+            display: flex;
+            flex-direction: column;
+            z-index: 5;
+        }
+
+        #controls-hint {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: white;
+            background: rgba(0,0,0,0.6);
+            padding: 15px;
+            border-radius: 8px;
+            text-align: right;
+            font-family: sans-serif;
+            font-size: 12px;
+            z-index: 10;
+            border: 1px solid #444;
+        }
+
+        .key {
+            display: inline-block;
+            background: #444;
+            padding: 2px 6px;
+            border-radius: 4px;
+            margin: 0 2px;
+            border-bottom: 2px solid #222;
+            color: #fff;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <!-- Live Sensor Data Panel -->
+    <div id="ui-layer">
+        <h1>Tello Flight Data</h1>
+        <div class="data-row"><span class="label">Battery:</span> <span class="value" id="disp-battery">87%</span></div>
+        <div class="data-row"><span class="label">Height:</span> <span class="value" id="disp-height">0</span> cm</div>
+        <div class="data-row"><span class="label">Temp:</span> <span class="value" id="disp-temp">45</span> °C</div>
+        <hr style="border-color: #333; margin: 10px 0;">
+        <div class="data-row"><span class="label">Pitch:</span> <span class="value" id="disp-pitch">0</span>°</div>
+        <div class="data-row"><span class="label">Roll:</span> <span class="value" id="disp-roll">0</span>°</div>
+        <div class="data-row"><span class="label">Yaw:</span> <span class="value" id="disp-yaw">0</span>°</div>
+        <div class="data-row"><span class="label">Accel (X,Y,Z):</span> <span class="value" id="disp-acc">0, 0, 0</span></div>
+    </div>
+
+    <!-- Controls Hint -->
+    <div id="controls-hint">
+        <div>Move: <span class="key">↑</span> <span class="key">↓</span> <span class="key">←</span> <span class="key">→</span></div>
+        <div style="margin-top:8px;">Altitude: <span class="key">W</span> (Up) <span class="key">S</span> (Down)</div>
+        <div style="margin-top:8px;">Rotate: <span class="key">A</span> <span class="key">D</span></div>
+    </div>
+
+    <!-- Terminal Output Simulation -->
+    <div id="console-log">
+        <div style="color: #00ff00;">> Initializing Tello SDK...</div>
+        <div style="color: #00ff00;">> Connected to DJI-Tello-8F2B1C. Battery: 87%</div>
+        <div style="color: #ffff00;">> Waiting for takeoff command...</div>
+    </div>
+
+    <!-- Three.js Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        // --- 1. Scene Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xf0f4f8); 
+        scene.fog = new THREE.Fog(0xf0f4f8, 200, 1500); 
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 2000);
+        camera.position.set(0, 180, 400);
+        camera.lookAt(0, 50, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        // --- 2. Lighting ---
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x8d8d8d, 1);
+        hemiLight.position.set(0, 300, 0);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(100, 300, 100);
+        dirLight.castShadow = true;
+        dirLight.shadow.camera.top = 500;
+        dirLight.shadow.camera.bottom = -500;
+        dirLight.shadow.camera.left = -500;
+        dirLight.shadow.camera.right = 500;
+        dirLight.shadow.mapSize.width = 1024;
+        dirLight.shadow.mapSize.height = 1024;
+        scene.add(dirLight);
+
+        // --- 3. Environment (Grid & Floor) ---
+        const ground = new THREE.Mesh(
+            new THREE.PlaneGeometry(3000, 3000),
+            new THREE.MeshPhongMaterial({ color: 0xe5e5e5, depthWrite: true }) 
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        const grid = new THREE.GridHelper(3000, 60, 0xaaaaaa, 0xcccccc);
+        grid.position.y = 0.1;
+        scene.add(grid);
+
+        // --- 4. Drone Model Construction ---
+        const droneGroup = new THREE.Group();
+        
+        // Main Body (Tello style)
+        const bodyGeo = new THREE.BoxGeometry(32, 12, 32);
+        const bodyMat = new THREE.MeshPhongMaterial({ color: 0xffffff }); 
+        const body = new THREE.Mesh(bodyGeo, bodyMat);
+        body.castShadow = true;
+        droneGroup.add(body);
+
+        // Dark top panel
+        const topGeo = new THREE.BoxGeometry(30, 2, 30);
+        const topMat = new THREE.MeshPhongMaterial({ color: 0x222222 });
+        const topPlate = new THREE.Mesh(topGeo, topMat);
+        topPlate.position.y = 6;
+        droneGroup.add(topPlate);
+
+        // Front Lens
+        const camGeo = new THREE.CylinderGeometry(2.5, 2.5, 3, 16);
+        const camMat = new THREE.MeshPhongMaterial({ color: 0x111111 });
+        const cam = new THREE.Mesh(camGeo, camMat);
+        cam.rotation.x = Math.PI / 2;
+        cam.position.set(0, -1, 16);
+        droneGroup.add(cam);
+
+        // Arms & Props
+        const props = [];
+        const armPositions = [
+            { x: 28, z: 28, dir: 1 },   // Front Left
+            { x: -28, z: 28, dir: -1 }, // Front Right
+            { x: 28, z: -28, dir: -1 }, // Back Left
+            { x: -28, z: -28, dir: 1 }  // Back Right
+        ];
+
+        const armLength = Math.sqrt(28*28 + 28*28);
+
+        armPositions.forEach(pos => {
+            // Arm
+            const armGeo = new THREE.CylinderGeometry(2, 2, armLength);
+            const armMat = new THREE.MeshPhongMaterial({ color: 0xcccccc });
+            const arm = new THREE.Mesh(armGeo, armMat);
+            arm.geometry.rotateX(Math.PI / 2);
+            arm.position.set(pos.x / 2, 0, pos.z / 2);
+            arm.lookAt(pos.x, 0, pos.z);
+            droneGroup.add(arm);
+
+            // Motor
+            const motorGeo = new THREE.CylinderGeometry(4, 4, 10);
+            const motorMat = new THREE.MeshPhongMaterial({ color: 0x333333 });
+            const motor = new THREE.Mesh(motorGeo, motorMat);
+            motor.position.set(pos.x, 3, pos.z);
+            droneGroup.add(motor);
+
+            // Propeller
+            const propGeo = new THREE.BoxGeometry(30, 0.5, 2.5);
+            const propMat = new THREE.MeshPhongMaterial({ color: 0x111111, transparent: true, opacity: 0.9 });
+            const prop = new THREE.Mesh(propGeo, propMat);
+            prop.position.set(pos.x, 8, pos.z);
+            props.push({ mesh: prop, dir: pos.dir });
+            droneGroup.add(prop);
+        });
+
+        scene.add(droneGroup);
+        droneGroup.position.y = 5;
+
+        // --- 5. Simulation Logic ---
+        const state = {
+            x: 0, y: 0, z: 0,
+            pitch: 0, roll: 0, yaw: 0,
+            velX: 0, velY: 0, velZ: 0,
+            accX: 0, accY: 0, accZ: 0,
+            targetPitch: 0, targetRoll: 0, targetYawVel: 0, targetYVel: 0
+        };
+
+        const keys = { 
+            ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false, 
+            w: false, s: false, a: false, d: false 
+        };
+
+        window.addEventListener('keydown', (e) => { 
+            const k = e.key.toLowerCase();
+            if(keys.hasOwnProperty(e.key)) keys[e.key] = true; 
+            else if(keys.hasOwnProperty(k)) keys[k] = true;
+        });
+
+        window.addEventListener('keyup', (e) => { 
+            const k = e.key.toLowerCase();
+            if(keys.hasOwnProperty(e.key)) keys[e.key] = false; 
+            else if(keys.hasOwnProperty(k)) keys[k] = false;
+        });
+
+        function noise(amp) { return (Math.random() - 0.5) * amp; }
+
+        const logContainer = document.getElementById('console-log');
+        let lastLogTime = 0;
+
+        function updatePhysics() {
+            const tiltLimit = 18; // degrees
+            const moveSpeed = 0.25;
+
+            // Reset targets
+            state.targetPitch = 0;
+            state.targetRoll = 0;
+            state.targetYawVel = 0;
+            state.targetYVel = 0;
+
+            // Mapping Inputs
+            if (keys.ArrowUp) state.targetPitch = -tiltLimit; 
+            if (keys.ArrowDown) state.targetPitch = tiltLimit;
+            if (keys.ArrowLeft) state.targetRoll = tiltLimit; 
+            if (keys.ArrowRight) state.targetRoll = -tiltLimit;
+            if (keys.w) state.targetYVel = 2.5;
+            if (keys.s) state.targetYVel = -2.5;
+            if (keys.a) state.targetYawVel = 0.04;
+            if (keys.d) state.targetYawVel = -0.04;
+
+            // Smoothing
+            const lerpFactor = 0.08;
+            state.pitch += (state.targetPitch - state.pitch) * lerpFactor;
+            state.roll += (state.targetRoll - state.roll) * lerpFactor;
+            state.yaw += state.targetYawVel;
+
+            // Velocity calculation relative to world but driven by tilt
+            // Note: Simplistic flight model for visual demo
+            state.velX += (-Math.sin(state.yaw) * Math.sin(state.pitch * Math.PI/180) - Math.cos(state.yaw) * Math.sin(state.roll * Math.PI/180)) * moveSpeed;
+            state.velZ += (Math.cos(state.yaw) * Math.sin(state.pitch * Math.PI/180) - Math.sin(state.yaw) * Math.sin(state.roll * Math.PI/180)) * moveSpeed;
+            state.velY += (state.targetYVel - state.velY) * 0.1;
+
+            // Drag
+            state.velX *= 0.96;
+            state.velZ *= 0.96;
+            state.velY *= 0.92;
+
+            // Update Position
+            state.x += state.velX;
+            state.z += state.velZ;
+            state.y += state.velY;
+
+            // Floor collision
+            if (state.y < 0) { 
+                state.y = 0; 
+                state.velY = 0; 
+                state.pitch *= 0.8;
+                state.roll *= 0.8;
+            }
+
+            // Apply to Model
+            droneGroup.position.set(state.x, state.y + 6, state.z);
+            droneGroup.rotation.y = state.yaw;
+            droneGroup.rotation.x = state.pitch * (Math.PI / 180);
+            droneGroup.rotation.z = state.roll * (Math.PI / 180);
+
+            // Propeller Animation
+            const propRotationSpeed = (state.y > 0.5 || Math.abs(state.targetYVel) > 0.1) ? 1.2 : 0.05;
+            props.forEach(p => {
+                p.mesh.rotation.y += p.dir * propRotationSpeed;
+            });
+
+            // Camera Follow (Smoothly follow the drone)
+            const camOffset = new THREE.Vector3(0, 150, 350);
+            camOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), state.yaw * 0.5); // Lazy yaw follow
+            camera.position.x += (state.x + camOffset.x - camera.position.x) * 0.05;
+            camera.position.y += (state.y + camOffset.y - camera.position.y) * 0.05;
+            camera.position.z += (state.z + camOffset.z - camera.position.z) * 0.05;
+            camera.lookAt(state.x, state.y + 20, state.z);
+
+            // Sensor Data Update
+            state.accX = Math.floor(state.velX * 40 + noise(15));
+            state.accY = Math.floor(state.velY * 40 + noise(15));
+            state.accZ = Math.floor(state.velZ * 40 + 980 + noise(15)); // Includes gravity approx
+
+            updateUI();
+        }
+
+        function updateUI() {
+            document.getElementById('disp-height').innerText = Math.max(0, Math.floor(state.y));
+            document.getElementById('disp-pitch').innerText = Math.floor(state.pitch);
+            document.getElementById('disp-roll').innerText = Math.floor(state.roll);
+            
+            let degYaw = Math.floor((state.yaw * 180 / Math.PI) % 360);
+            if (degYaw < 0) degYaw += 360;
+            document.getElementById('disp-yaw').innerText = degYaw;
+            
+            document.getElementById('disp-acc').innerText = `${state.accX}, ${state.accY}, ${state.accZ}`;
+            
+            // Console Logging (Throttled)
+            const now = Date.now();
+            if (now - lastLogTime > 250) { 
+                const logLine = document.createElement('div');
+                logLine.style.marginBottom = "2px";
+                logLine.innerText = `[${new Date().toLocaleTimeString()}] SDK_STATE: mid=${Math.floor(state.x/10)},${Math.floor(state.z/10)} | h=${Math.floor(state.y)} | p=${Math.floor(state.pitch)} r=${Math.floor(state.roll)} y=${degYaw}`;
+                logContainer.appendChild(logLine);
+                
+                // Keep only last 6 lines
+                while (logContainer.children.length > 6) {
+                    logContainer.removeChild(logContainer.firstChild);
+                }
+                lastLogTime = now;
+            }
+        }
+
+        // --- 6. Animation Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            updatePhysics();
+            renderer.render(scene, camera);
+        }
+
+        // Window Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Initialize
+        window.onload = animate;
+
+    </script>
+</body>
+</html>
